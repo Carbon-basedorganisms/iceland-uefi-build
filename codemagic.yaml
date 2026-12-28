@@ -1,0 +1,105 @@
+workflows:
+  opd2513-kernel:
+    name: Build OPD2513 macOS 27.3 XNU Kernel (Apple Silicon M2)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      groups:
+        - iceland
+      xcode: latest
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+        DATA_VOLUME_UUID: "0D5A03BA-A045-4978-B6C0-F38FEBD8EC96"
+        CM_WORK: "/tmp/opd2513-work"
+    scripts:
+      - name: Install Homebrew build tools & configure PATH
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_WORK/llvm-tools" "$CM_BUILD_DIR/artifacts/kernel"
+          brew install llvm lld mtools dtc unifdef blacktop/tap/ipsw python@3.13 jq
+          ln -sf "$(brew --prefix llvm)/bin/llvm-objcopy" "$CM_WORK/llvm-tools/llvm-objcopy"
+          ln -sf "$(brew --prefix llvm)/bin/llvm-nm" "$CM_WORK/llvm-tools/llvm-nm"
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Restore pinned UniXNU workspace & apply OPD2513 overlays
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix unifdef)/bin:$CM_WORK/llvm-tools:$PATH"
+          export SKIP_UEFI_SUBMODULES=1
+          bash scripts/restore-workspace.sh "$CM_WORK/ws"
+          cd "$CM_WORK/ws/checkouts/UniXNU"
+          ./unixnu defconfig iceland_macos_defconfig -D ../UniXNU-iceland
+          GITHUB_TOKEN="${GH_PAT:-}" ./unixnu fetch
+          GITHUB_TOKEN="${GH_PAT:-}" ./unixnu tree
+
+      - name: Fetch private device firmware (iceland-firmware)
+        script: |
+          set -euo pipefail
+          rm -rf "$CM_WORK/firmware"
+          if [ -n "${FIRMWARE_DEPLOY_KEY:-}" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$FIRMWARE_DEPLOY_KEY" > ~/.ssh/firmware_deploy_key
+            chmod 600 ~/.ssh/firmware_deploy_key
+            GIT_SSH_COMMAND="ssh -i ~/.ssh/firmware_deploy_key -o StrictHostKeyChecking=no" \
+              git clone --depth 1 git@github.com:Carbon-basedorganisms/iceland-firmware.git "$CM_WORK/firmware"
+          elif [ -n "${GH_PAT:-}" ]; then
+            git clone --depth 1 "https://x-access-token:${GH_PAT}@github.com/Carbon-basedorganisms/iceland-firmware.git" "$CM_WORK/firmware"
+          else
+            echo "ERROR: Please set FIRMWARE_DEPLOY_KEY or GH_PAT in Codemagic environment group 'iceland'."
+            exit 1
+          fi
+          mkdir -p "$CM_WORK/ws/inputs"
+          rm -rf "$CM_WORK/ws/inputs/gpu-fw" "$CM_WORK/ws/inputs/touch-fw"
+          cp -a "$CM_WORK/firmware/gpu-fw" "$CM_WORK/ws/inputs/gpu-fw"
+          cp -a "$CM_WORK/firmware/touch-fw" "$CM_WORK/ws/inputs/touch-fw"
+          (cd "$CM_WORK/firmware" && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Build Ath12kWifi (WCN7860) kernel objects for macOS 27
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix unifdef)/bin:$CM_WORK/llvm-tools:$PATH"
+          export UNIXNU_XNU_ARCH=arm64e
+          export UNIXNU_IOS_VERSION="27.0"
+          ATH_DIR="$CM_WORK/ws/checkouts/UniXNU-sheng/drivers/Ath12kWifi"
+          FBSD_COMMIT=$(jq -r '.freebsd.commit' "$ATH_DIR/tools/source-lock.json")
+          FBSD_URL=$(jq -r '.freebsd.url' "$ATH_DIR/tools/source-lock.json")
+          if [ ! -d "$ATH_DIR/deps/freebsd/.git" ]; then
+            mkdir -p "$ATH_DIR/deps/freebsd"
+            git -C "$ATH_DIR/deps/freebsd" init -q
+            git -C "$ATH_DIR/deps/freebsd" remote add origin "$FBSD_URL"
+            git -C "$ATH_DIR/deps/freebsd" sparse-checkout init --cone
+            git -C "$ATH_DIR/deps/freebsd" sparse-checkout set sys/compat/linuxkpi sys/net80211 sys/sys
+            git -C "$ATH_DIR/deps/freebsd" fetch -q --depth 1 --filter=blob:none origin "$FBSD_COMMIT"
+            git -C "$ATH_DIR/deps/freebsd" checkout -q --force FETCH_HEAD
+          fi
+          PYTHONPATH="$CM_WORK/ws/checkouts/UniXNU/scripts" \
+            python3 "$CM_WORK/ws/checkouts/UniXNU-sheng/scripts/build-ath12k-wifi.py" \
+              "$ATH_DIR" \
+              "$CM_WORK/ws/ath12k-wifi-macos27"
+          tar -C "$CM_WORK/ws" -czf "$CM_BUILD_DIR/artifacts/ath12k-wifi-macos27.tar.gz" ath12k-wifi-macos27
+
+      - name: Build arm64e XNU Kernel for OPD2513 (macOS 27.3 26C5035r)
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix unifdef)/bin:$CM_WORK/llvm-tools:$PATH"
+          cd "$CM_WORK/ws/checkouts/UniXNU"
+          export ICELAND_MACOS_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          export ICELAND_ATH12K_OBJS_DIR="$CM_WORK/ws/ath12k-wifi-macos27"
+          export ICELAND_GPU_FW_DIR="$CM_WORK/ws/inputs/gpu-fw"
+          export GITHUB_TOKEN="${GH_PAT:-}"
+          ./unixnu build kernel
+          WORK_OUT="out/iceland/macos-27.3-26C5035r/iceland_macos"
+          cp -a "$WORK_OUT/kernel/." "$CM_BUILD_DIR/artifacts/kernel/" 2>/dev/null || \
+            find "$WORK_OUT" -maxdepth 3 \( -name 'kernel*' -o -name 'mach_kernel*' -o -name '*.json' \) -exec cp -a {} "$CM_BUILD_DIR/artifacts/kernel/" \;
+          ls -lh "$CM_BUILD_DIR/artifacts/kernel"
+          shasum -a 256 "$CM_BUILD_DIR/artifacts/kernel/"* > "$CM_BUILD_DIR/artifacts/kernel/SHA256SUMS.txt" 2>/dev/null || true
+
+    artifacts:
+      - artifacts/kernel/**
+      - artifacts/ath12k-wifi-macos27.tar.gz
