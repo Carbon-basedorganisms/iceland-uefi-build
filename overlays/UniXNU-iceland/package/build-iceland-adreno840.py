@@ -282,7 +282,10 @@ def main():
     ]
     for src in c_sources:
         dst = objs_dir / (src.stem + '.o')
-        compile_c(src, dst)
+        # ArmSmmu4K is C, but C++ callers authenticate its callback pointers with type discrimination.
+        # compile_c strips -mkernel, so these C files otherwise sign with IA discriminator 0 (paciza).
+        extra = ('-fptrauth-function-pointer-type-discrimination',) if src.parent == smmu_dir else ()
+        compile_c(src, dst, extra)
         objects.append(dst)
 
     # 3. Compile upstream UniXNU Adreno740 runtime + A8XX overrides + IcelandGpuPower
