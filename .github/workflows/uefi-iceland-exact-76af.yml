@@ -1,0 +1,60 @@
+name: uefi-iceland-exact-76af
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-iceland
+          ref: 76af4c5b70de883360a86f5a81f2214bd151ebad
+          submodules: false
+      - name: Prepare official trees and pinned Mu_Basecore
+        run: |
+          set -euxo pipefail
+          git submodule update --init --depth 1 -- Binaries Common/Mu Common/Mu_OEM_Sample Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git core
+          git clone --depth 1 https://github.com/UniXNU/DarwinBoot.git core/drivers/DarwinBoot
+          rm -rf Mu_Basecore
+          git init Mu_Basecore
+          git -C Mu_Basecore remote add origin https://github.com/microsoft/mu_basecore.git
+          git -C Mu_Basecore fetch --depth 1 origin cfb93724a06ff86ff5ba971413368a7809ee42a5
+          git -C Mu_Basecore checkout --detach FETCH_HEAD
+          git -C Mu_Basecore submodule update --init --depth 1 -- MdePkg/Library/BaseFdtLib/libfdt MdePkg/Library/MipiSysTLib/mipisyst BaseTools/Source/C/BrotliCompress/brotli MdeModulePkg/Library/BrotliCustomDecompressLib/brotli SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+      - name: Install apt dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          CI_BUILD=false bash ./setup_env.sh -p apt
+      - name: Build exact official firmware with board defines
+        run: |
+          set -euxo pipefail
+          export CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu-
+          make -C Mu_Basecore/BaseTools/Source/C -j"$(nproc)"
+          export WORKSPACE="$PWD"
+          export EDK_TOOLS_PATH="$PWD/Mu_Basecore/BaseTools"
+          export CONF_PATH=/tmp/edk2-conf
+          mkdir -p "$CONF_PATH"
+          cp "$EDK_TOOLS_PATH/Conf/target.template" "$CONF_PATH/target.txt"
+          cp "$EDK_TOOLS_PATH/Conf/tools_def.template" "$CONF_PATH/tools_def.txt"
+          cp "$EDK_TOOLS_PATH/Conf/build_rule.template" "$CONF_PATH/build_rule.txt"
+          export PACKAGES_PATH="$PWD:$PWD/Platforms/OnePlus:$PWD/core/package:$PWD/core/drivers/DarwinBoot:$PWD/Mu_Basecore:$PWD/Common/Mu:$PWD/Common/Mu_OEM_Sample:$PWD/Silicon/Qualcomm:$PWD/Silicon/Silicium:$PWD/Silicium-ACPI:$PWD/Silicium-ACPI/Platforms/OnePlus:$PWD/Silicium-ACPI/Silicon/Qualcomm"
+          export PYTHON_COMMAND=python3
+          export CLANG_BIN="$(dirname "$(command -v clang)")/"
+          export PATH="$EDK_TOOLS_PATH/BinWrappers/PosixLike:$EDK_TOOLS_PATH/Source/C/bin:$PATH"
+          export SOURCE_DATE_EPOCH=1767225600
+          build -p Platforms/OnePlus/icelandPkg/iceland.dsc -a AARCH64 -b DEBUG -t CLANGPDB -n "$(nproc)" \
+            -D FD_BASE=0xc6900000 -D FD_SIZE=0x300000 -D FD_BLOCKS=0x300 \
+            -D ENABLE_SECUREBOOT=0 -D MEMORY_PROTECTION=TRUE -D SHIP_MODE=FALSE \
+            -D DEVICE_MODEL=iceland -D BUILDID_STRING=iceland-macos \
+            -D OPD2513_UFS_AUTOREBOOT=0 -D OPD2513_WDT_SELFTEST=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uefi-iceland-exact-76af
+          path: |
+            Mu-*
+            Build/icelandPkg
+          compression-level: 6
