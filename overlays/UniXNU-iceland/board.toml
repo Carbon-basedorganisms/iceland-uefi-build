@@ -116,10 +116,14 @@ loader = "firmware"
 title = "UniXNU macOS (OPD2513)"
 tools = true
 panic_screen = true
-# Stage 4 probe: reset on reaching arm_init entry (first instruction pacibsp),
-# proving the MMU/bootstrap map/trampoline path reaches C code. Time is the signal.
+# Stage 4 probe: reset right before arm_init calls arm_vm_init.
+# A reset means all earlier arm_init setup completed; a hang means the failure
+# is earlier in arm_init.
 entry_probe_reset_delay = 6
-entry_probe_reset_after = "@0xfffffff00c42b830"
+entry_probe_reset_after = "_arm_vm_init"
+entry_probe_reset_in = "_arm_init"
+entry_probe_reset_occurrence = 1
+entry_probe_reset_before = true
 text_fixups = [
   "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
   "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",
