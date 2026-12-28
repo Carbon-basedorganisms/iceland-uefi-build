@@ -21,7 +21,7 @@ jobs:
           git -C Mu_Basecore remote add origin https://github.com/microsoft/mu_basecore.git
           git -C Mu_Basecore fetch --depth 1 origin cfb93724a06ff86ff5ba971413368a7809ee42a5
           git -C Mu_Basecore checkout --detach FETCH_HEAD
-          git -C Mu_Basecore submodule update --init --depth 1 -- MdePkg/Library/BaseFdtLib/libfdt MdePkg/Library/MipiSysTLib/mipisyst BaseTools/Source/C/BrotliCompress/brotli MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+          git -C Mu_Basecore submodule update --init --depth 1 -- MdePkg/Library/BaseFdtLib/libfdt MdePkg/Library/MipiSysTLib/mipisyst BaseTools/Source/C/BrotliCompress/brotli MdeModulePkg/Library/BrotliCustomDecompressLib/brotli SecurityPkg/DeviceSecurity/SpdmLib/libspdm
       - name: Install apt dependencies
         run: |
           set -euxo pipefail
