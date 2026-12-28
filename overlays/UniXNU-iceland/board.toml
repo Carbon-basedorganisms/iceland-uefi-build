@@ -116,9 +116,10 @@ loader = "firmware"
 title = "UniXNU macOS (OPD2513)"
 tools = true
 panic_screen = true
-# Stage 3 probe: 6 s after MMU enable, PSCI SYSTEM_RESET. Time is the signal;
-# the framebuffer is not mapped yet, so post-MMU pixels cannot be drawn.
+# Stage 4 probe: reset on reaching arm_init entry (first instruction pacibsp),
+# proving the MMU/bootstrap map/trampoline path reaches C code. Time is the signal.
 entry_probe_reset_delay = 6
+entry_probe_reset_after = "@0xfffffff00c42b830"
 text_fixups = [
   "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
   "dyld_shared_cache_arm64e.03,5b6ce84,8a782036,2a062036",

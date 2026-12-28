@@ -144,6 +144,28 @@ _start:
   b 1b
 """
 
+RESET_AT = """.text
+.global _start
+_start:
+  mrs x1, cntpct_el0
+  ldr x2, ={ticks}
+  add x2, x1, x2
+1:
+  isb
+  mrs x1, cntpct_el0
+  cmp x1, x2
+  b.lo 1b
+  movz w0, #0x0009
+  movk w0, #0x8400, lsl #16
+  mov x1, xzr
+  mov x2, xzr
+  mov x3, xzr
+  smc #0
+2:
+  wfe
+  b 2b
+""" + ".ltorg\n"
+
 
 def kernel_symbols(kernel):
     """Address -> name for the kernel's symbols, from llvm-nm."""
@@ -445,10 +467,25 @@ _start:
     if args.no_reset:
         description = 'no reset probe'
     elif args.reset_after:
-        symbols = kernel_symbols(args.kernel)
-        call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
-        sites.append((call_va, 4, {'callee': callee, 'target': call_va + 4}))
-        description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
+        if args.reset_after.startswith('@'):
+            # Absolute reset point for stripped kernels: @0xVA is the address of
+            # the first instruction of a function (pacibsp). Reset is the time
+            # signal that execution reached this VA; nothing is displaced.
+            try:
+                reset_va = int(args.reset_after[1:], 16)
+            except ValueError:
+                raise SystemExit(f'Bad --reset-after address: {args.reset_after}')
+            if args.reset_before:
+                raise SystemExit('--reset-before cannot be used with @VA')
+            if word(reset_va) != 0xD503237F:
+                raise SystemExit(f'{reset_va:#x} holds {word(reset_va):#010x}, expected pacibsp (0xd503237f)')
+            sites.append((reset_va, 5, {}))
+            description = f'stage 4 reset on reaching {reset_va:#x}'
+        else:
+            symbols = kernel_symbols(args.kernel)
+            call_va, callee = find_call(data, symbols, args.function, args.reset_after, args.occurrence)
+            sites.append((call_va, 4, {'callee': callee, 'target': call_va + 4}))
+            description = f'stage 4 reset {"before" if args.reset_before else "after"} call #{args.occurrence} to {args.reset_after} in {args.function} (at {call_va:#x})'
     else:
         sites.append((AFTER_MMU_VA, 3, {'target': AFTER_MMU_VA + 4}))
         description = f'stage 3 reset {args.reset_delay} s after the MMU is on'
@@ -462,11 +499,15 @@ _start:
     post_mmu_site = AFTER_MMU_VA if args.no_reset else None
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
-            source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
-            code = assemble(source, CAVES[stage], symbols, Path(tmp))
+            cave_stage = 4 if stage == 5 else stage
+            if stage == 5:
+                source = RESET_AT.format(ticks=TIMEBASE * args.reset_delay)
+            else:
+                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
+            code = assemble(source, CAVES[cave_stage], symbols, Path(tmp))
             if len(code) > CAVE_SIZE:
                 raise SystemExit(f'Stage {stage} code is too large')
-            data[file_offset(CAVES[stage]):file_offset(CAVES[stage]) + len(code)] = code
+            data[file_offset(CAVES[cave_stage]):file_offset(CAVES[cave_stage]) + len(code)] = code
         if exhaustion_sites:
             source = '.text\n.global _start\n_start:\n' + PAINT.format(args='x20', xoff=48, lo='0x0000', hi='0xFFFF') + '1:\n  b 1b\n'
             code = assemble(source, CAVES[3], {}, Path(tmp))
@@ -481,7 +522,8 @@ _start:
                 raise SystemExit('Post-MMU marker code too large')
             data[file_offset(CAVES[4]):file_offset(CAVES[4]) + len(code)] = code
     for site, stage, _ in sites:
-        struct.pack_into('<I', data, file_offset(site), branch(site, CAVES[stage]))
+        cave_stage = 4 if stage == 5 else stage
+        struct.pack_into('<I', data, file_offset(site), branch(site, CAVES[cave_stage]))
     for va in exhaustion_sites:
         struct.pack_into('<I', data, file_offset(va), branch(va, CAVES[3]))
         description += f', bootstrap exhaustion marker red at {va:#x}'
