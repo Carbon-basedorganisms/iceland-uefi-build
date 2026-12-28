@@ -21,7 +21,7 @@ jobs:
           git -C Mu_Basecore remote add origin https://github.com/microsoft/mu_basecore.git
           git -C Mu_Basecore fetch --depth 1 origin cfb93724a06ff86ff5ba971413368a7809ee42a5
           git -C Mu_Basecore checkout --detach FETCH_HEAD
-          git -C Mu_Basecore submodule update --init --recursive --depth 1
+          git -C Mu_Basecore submodule update --init --depth 1 -- MdePkg/Library/BaseFdtLib/libfdt MdePkg/Library/MipiSysTLib/mipisyst BaseTools/Source/C/BrotliCompress/brotli MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
       - name: Install apt dependencies
         run: |
           set -euxo pipefail
@@ -41,7 +41,7 @@ jobs:
           cp "$EDK_TOOLS_PATH/Conf/build_rule.template" "$CONF_PATH/build_rule.txt"
           export PACKAGES_PATH="$PWD:$PWD/Platforms/OnePlus:$PWD/core/package:$PWD/core/drivers/DarwinBoot:$PWD/Mu_Basecore:$PWD/Common/Mu:$PWD/Common/Mu_OEM_Sample:$PWD/Silicon/Qualcomm:$PWD/Silicon/Silicium:$PWD/Silicium-ACPI:$PWD/Silicium-ACPI/Platforms/OnePlus:$PWD/Silicium-ACPI/Silicon/Qualcomm"
           export PYTHON_COMMAND=python3
-          export CLANG_BIN="$(dirname "$(command -v clang)")"
+          export CLANG_BIN="$(dirname "$(command -v clang)")/"
           export PATH="$EDK_TOOLS_PATH/BinWrappers/PosixLike:$EDK_TOOLS_PATH/Source/C/bin:$PATH"
           export SOURCE_DATE_EPOCH=1767225600
           build -p Platforms/OnePlus/icelandPkg/iceland.dsc -a AARCH64 -b DEBUG -t CLANGPDB -n "$(nproc)" \
