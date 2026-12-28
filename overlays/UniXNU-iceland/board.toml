@@ -120,8 +120,8 @@ panic_screen = true
 # A reset means pmap_bootstrap early setup completed; a hang means
 # the failure is before pmap_data_bootstrap.
 entry_probe_reset_delay = 6
-entry_probe_reset_after = "_pmap_data_bootstrap"
-entry_probe_reset_in = "_pmap_bootstrap"
+entry_probe_reset_after = "_machine_startup"
+entry_probe_reset_in = "_arm_init"
 entry_probe_reset_occurrence = 1
 entry_probe_reset_before = true
 text_fixups = [
@@ -142,7 +142,7 @@ kernel_args = [
   "use_contiguous_hint=0",
   "interrupt-masked-debug-mode=0",
   "sched_preemption_disable_debug_mode=0",
-  "opd2513-panic-reboot=0",
+  "opd2513-panic-reboot=1",
 ]
 
 [payload.adt]
