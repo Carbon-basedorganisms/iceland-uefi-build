@@ -467,7 +467,19 @@ _start:
     if args.no_reset:
         description = 'no reset probe'
     elif args.reset_after:
-        if args.reset_after.startswith('@'):
+        if args.reset_after.startswith('@ret:'):
+            # Stub a function entry with pacibsp; retab so it returns immediately.
+            try:
+                ret_va = int(args.reset_after[5:], 16)
+            except ValueError:
+                raise SystemExit(f'Bad --reset-after return address: {args.reset_after}')
+            if args.reset_before:
+                raise SystemExit('--reset-before cannot be used with @ret')
+            if word(ret_va) != 0xD503237F:
+                raise SystemExit(f'{ret_va:#x} holds {word(ret_va):#010x}, expected pacibsp (0xd503237f)')
+            struct.pack_into('<I', data, file_offset(ret_va) + 4, 0xD65F0FFF)
+            description = f'stage 4 immediate return stub at {ret_va:#x} (pacibsp; retab)'
+        elif args.reset_after.startswith('@'):
             # Absolute reset point for stripped kernels: @0xVA is the address of
             # the first instruction of a function (pacibsp). Reset is the time
             # signal that execution reached this VA; nothing is displaced.
@@ -500,10 +512,10 @@ _start:
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
             cave_stage = 4 if stage == 5 else stage
-            if stage == 5:
+            if stage == 5 or (stage == 4 and args.reset_before):
                 source = RESET_AT.format(ticks=TIMEBASE * args.reset_delay)
             else:
-                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
+                source = SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
             code = assemble(source, CAVES[cave_stage], symbols, Path(tmp))
             if len(code) > CAVE_SIZE:
                 raise SystemExit(f'Stage {stage} code is too large')
