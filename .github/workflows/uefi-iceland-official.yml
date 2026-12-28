@@ -19,12 +19,8 @@ jobs:
           from pathlib import Path
           p = Path("Platforms/OnePlus/icelandPkg/DeviceBuild.py")
           s = p.read_text()
-          old = '    PackagesPath = (
-        "Platforms/OnePlus",'
-          new = '    PackagesPath = (
-        "core/package",
-        "core/drivers/DarwinBoot",
-        "Platforms/OnePlus",'
+          old = '    PackagesPath = (' + chr(10) + '        "Platforms/OnePlus",'
+          new = '    PackagesPath = (' + chr(10) + '        "core/package",' + chr(10) + '        "core/drivers/DarwinBoot",' + chr(10) + '        "Platforms/OnePlus",'
           assert old in s, "DeviceBuild PackagesPath snippet not found"
           p.write_text(s.replace(old, new, 1))
           PY
