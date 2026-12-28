@@ -11,6 +11,23 @@ jobs:
           repository: UniXNU/uefi-iceland
           ref: iceland
           submodules: recursive
+      - name: Clone UniXNU core files needed by the firmware DSC
+        run: |
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git core
+          git clone --depth 1 https://github.com/UniXNU/DarwinBoot.git core/drivers/DarwinBoot
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Platforms/OnePlus/icelandPkg/DeviceBuild.py")
+          s = p.read_text()
+          old = '    PackagesPath = (
+        "Platforms/OnePlus",'
+          new = '    PackagesPath = (
+        "core/package",
+        "core/drivers/DarwinBoot",
+        "Platforms/OnePlus",'
+          assert old in s, "DeviceBuild PackagesPath snippet not found"
+          p.write_text(s.replace(old, new, 1))
+          PY
       - name: Build UEFI for iceland
         run: |
           sudo apt-get update
