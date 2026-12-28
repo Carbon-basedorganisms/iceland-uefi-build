@@ -14,6 +14,13 @@ on:
           - kernel
           - all
         default: bootimg
+      runner:
+        description: GitHub Actions macOS runner label
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+        default: macos-26
       xcode:
         description: Preferred Xcode version on macos-26 runner
         required: true
@@ -68,7 +75,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: opd2513-macos26-${{ github.ref }}-${{ inputs.mode }}
+  group: opd2513-macos26-${{ github.ref }}-${{ inputs.mode }}-${{ inputs.runner }}
   cancel-in-progress: false
 
 env:
@@ -83,7 +90,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 360
     steps:
       - name: Check out opd2513-macos-unixnu
