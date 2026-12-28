@@ -1,4 +1,4 @@
-.name: uefi-iceland-official
+name: uefi-iceland-official
 on:
   workflow_dispatch:
 jobs:
