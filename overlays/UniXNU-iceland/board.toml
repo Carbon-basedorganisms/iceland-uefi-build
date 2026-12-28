@@ -116,12 +116,12 @@ loader = "firmware"
 title = "UniXNU macOS (OPD2513)"
 tools = true
 panic_screen = true
-# Stage 4 probe: reset right before arm_init calls arm_vm_init.
-# A reset means all earlier arm_init setup completed; a hang means the failure
-# is earlier in arm_init.
+# Stage 4 probe: reset right before arm_vm_init calls pmap_bootstrap.
+# A reset means segment/prot mapping and TCR handoff completed; a hang means
+# the failure is earlier inside arm_vm_init.
 entry_probe_reset_delay = 6
-entry_probe_reset_after = "_arm_vm_init"
-entry_probe_reset_in = "_arm_init"
+entry_probe_reset_after = "_pmap_bootstrap"
+entry_probe_reset_in = "_arm_vm_init"
 entry_probe_reset_occurrence = 1
 entry_probe_reset_before = true
 text_fixups = [
