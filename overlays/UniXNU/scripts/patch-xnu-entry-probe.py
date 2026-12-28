@@ -500,10 +500,10 @@ _start:
     with tempfile.TemporaryDirectory() as tmp:
         for site, stage, symbols in sites:
             cave_stage = 4 if stage == 5 else stage
-            if stage == 5:
+            if stage == 5 or (stage == 4 and args.reset_before):
                 source = RESET_AT.format(ticks=TIMEBASE * args.reset_delay)
             else:
-                source = RESET_BEFORE if (stage == 4 and args.reset_before) else SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
+                source = SOURCES[stage].format(ticks=TIMEBASE * args.reset_delay)
             code = assemble(source, CAVES[cave_stage], symbols, Path(tmp))
             if len(code) > CAVE_SIZE:
                 raise SystemExit(f'Stage {stage} code is too large')
