@@ -33,8 +33,8 @@ clone_pinned() {
 # device packages caused link-time undefined symbols.
 # UniXNU-iceland ed9dc17c (12-22), UniXNU-sheng 82b9ecf (12-25 v1.0.0 pin), sm8850-common
 # Sunshineix 01dc053. Overlays are DELTA-ONLY (board.toml 200GiB LBAs, build fixes, QcomIris deps).
-clone_pinned "UniXNU" "https://github.com/UniXNU/UniXNU.git" "46e733132a52b16fb92f12802cfbe244814e6f2b"
-clone_pinned "UniXNU-iceland" "https://github.com/UniXNU/UniXNU-iceland.git" "ed9dc17c91cfc994d755c8bc76c2de70aed3c20d"
+clone_pinned "UniXNU" "https://github.com/UniXNU/UniXNU.git" "45d3308c932cc32ee3b604900ed4e347a4ba59d1"
+clone_pinned "UniXNU-iceland" "https://github.com/UniXNU/UniXNU-iceland.git" "f77b02bb8a6a51a25db03bb267cdb0e6402d2ca1"
 git -C "$CHECKOUTS_DIR/UniXNU-iceland" submodule update --init --recursive --depth 1 || true
 clone_pinned "UniXNU-sm8850-common" "https://github.com/Sunshineix/UniXNU-sm8850-common.git" "01dc053d5bc4a8590b4f66a65761bbb998de8066"
 clone_pinned "uefi-iceland" "https://github.com/Project-Silicium/Mu-Silicium.git" "08427148f2f344615b0106922aefdfaea6f1269c"
