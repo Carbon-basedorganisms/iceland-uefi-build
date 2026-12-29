@@ -288,6 +288,59 @@ def main():
         compile_c(src, dst, extra)
         objects.append(dst)
 
+    # Patch upstream Adreno740 for ICELAND_VM16K (16 KiB logical PAGE_SIZE on 4 KiB hardware TCR_EL1 granule)
+    mem_h = adreno_dir / 'NativeAdrenoMemory.h'
+    mem_h_txt = mem_h.read_text()
+    old_geom = (
+        'inline bool NativeAdrenoCpuGeometryMatches(const NativeAdrenoCpuState &state,size_t compiled_page_bytes)\n'
+        '{\n'
+        '    const size_t p=compiled_page_bytes;\n'
+        '    if(p!=4096 && p!=16384)return false;\n'
+        '    return state.kernel_page_bytes==p && state.kernel_map_page_bytes==p &&\n'
+        '        ((state.tcr>>14)&3)==(p==4096?0u:2u) && ((state.tcr>>30)&3)==(p==4096?2u:1u) &&\n'
+        '        (state.sctlr&1) && (state.ttbr1&UINT64_C(0x0000fffffffff000)) &&\n'
+        '        !(state.ttbr1&uint64_t(p-1)&~UINT64_C(1));\n'
+        '}'
+    )
+    new_geom = (
+        'inline bool NativeAdrenoCpuGeometryMatches(const NativeAdrenoCpuState &state,size_t compiled_page_bytes)\n'
+        '{\n'
+        '    const size_t p=compiled_page_bytes;\n'
+        '    if(p!=4096 && p!=16384)return false;\n'
+        '    const unsigned tg0=(state.tcr>>14)&3,tg1=(state.tcr>>30)&3;\n'
+        '    const bool gran4k=(tg0==0u && tg1==2u);\n'
+        '    const bool gran16k=(tg0==2u && tg1==1u);\n'
+        '    const bool gran_ok=(p==4096)?gran4k:(gran16k || gran4k);\n'
+        '    const size_t hw_p=gran4k?4096u:p;\n'
+        '    return state.kernel_page_bytes==p && state.kernel_map_page_bytes==p &&\n'
+        '        gran_ok &&\n'
+        '        (state.sctlr&1) && (state.ttbr1&UINT64_C(0x0000fffffffff000)) &&\n'
+        '        !(state.ttbr1&uint64_t(hw_p-1)&~UINT64_C(1));\n'
+        '}'
+    )
+    if new_geom not in mem_h_txt:
+        require(old_geom in mem_h_txt, 'NativeAdrenoCpuGeometryMatches pattern mismatch in NativeAdrenoMemory.h')
+        mem_h.write_text(mem_h_txt.replace(old_geom, new_geom, 1))
+
+    cpu_cpp = adreno_dir / 'NativeAdrenoCpu.cpp'
+    cpu_cpp_txt = cpu_cpp.read_text()
+    old_pool = (
+        'void *NativeAdrenoPoolMapRange(uint64_t physical,size_t bytes,void **owner)\n'
+        '{\n'
+        '    /* The legacy pool scrubs, maps and recycles runs in 4 KiB units. */\n'
+        '    if(NativeAdrenoCpuPageBytes()!=4096 || !owner || !physical || !bytes || ((physical|bytes)&4095))return nullptr;'
+    )
+    new_pool = (
+        'void *NativeAdrenoPoolMapRange(uint64_t physical,size_t bytes,void **owner)\n'
+        '{\n'
+        '    /* The legacy pool scrubs, maps and recycles runs in 4 KiB (or VM16K 16 KiB) units. */\n'
+        '    const size_t cpu=NativeAdrenoCpuPageBytes();\n'
+        '    if((cpu!=4096 && cpu!=16384) || !owner || !physical || !bytes || ((physical|bytes)&4095))return nullptr;'
+    )
+    if new_pool not in cpu_cpp_txt:
+        require(old_pool in cpu_cpp_txt, 'NativeAdrenoPoolMapRange pattern mismatch in NativeAdrenoCpu.cpp')
+        cpu_cpp.write_text(cpu_cpp_txt.replace(old_pool, new_pool, 1))
+
     # 3. Compile upstream UniXNU Adreno740 runtime + A8XX overrides + IcelandGpuPower
     cpp_sources = [
         adreno_dir / 'NativeAdrenoCpu.cpp',
