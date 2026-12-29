@@ -365,7 +365,24 @@ def main():
     for src in cpp_sources:
         dst = objs_dir / (src.stem + '.o')
         extra = ('-include', str(a840_dir / 'NativeAdrenoGpuContext.h')) if src.name == 'NativeAdrenoPublish.cpp' else ()
-        compile_cpp(src, dst, extra)
+        compile_src = src
+        if src.name == 'IcelandGpuPower.cpp':
+            staged = objs_dir / 'IcelandGpuPower.staged.cpp'
+            txt = src.read_text()
+            old_line = 'accelerator->setProperty("MetalPluginClassName", "NativeAdrenoMetalDevice");'
+            new_line = 'accelerator->setProperty("MetalPluginClassName", "NMAdrenoMetalDevice");'
+            require(old_line in txt, 'Expected MetalPluginClassName property in IcelandGpuPower.cpp')
+            fmt = r' irq=%u fat=0x%x\n",'
+            fargs = 'd.opener[0], (unsigned)gIrqCount, (unsigned)gIrqFatalStatus);'
+            require(txt.count(fmt) == 1 and txt.count(fargs) == 1, 'Unexpected A840 live log in IcelandGpuPower.cpp')
+            txt = txt.replace(fmt, r' type=%x busy=%u bad=%u foreign=%u/%x names=%u marks=%u/%x mount=%u/%x' + fmt, 1)
+            txt = txt.replace(fargs, '''d.opener[0], d.chk_type, d.busy, d.bad, d.foreign_opens, d.foreign_type,
+                         d.name_reads, d.marks_total, d.marks[(d.marks_total - 1u) & 15u],
+                         (unsigned)native_adreno_mount_fail[0], (unsigned)native_adreno_mount_fail[1],
+                         (unsigned)gIrqCount, (unsigned)gIrqFatalStatus);''', 1)
+            staged.write_text(txt.replace(old_line, new_line, 1))
+            compile_src = staged
+        compile_cpp(compile_src, dst, extra)
         objects.append(dst)
 
     # 4. Build staged AGXAccelerator against macOS 27.3 (26C5035r) IOGraphicsFamily IOAccelerator ABI

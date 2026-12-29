@@ -355,7 +355,7 @@ jobs:
           d['NSPrincipalClass'] = 'NMAdrenoMetalDevice'
           p.write_bytes(plistlib.dumps(d, fmt=plistlib.FMT_XML))
           PY
-            codesign --force --sign - --pagesize 4096 --identifier org.iceland.NativeAdrenoMetal "$DST_BUNDLE"
+            codesign --force --sign - --pagesize 16384 --identifier org.iceland.NativeAdrenoMetal "$DST_BUNDLE"
             codesign --verify --strict "$DST_BUNDLE"
             codesign --display --verbose=4 "$DST_BUNDLE" 2>&1 | grep -E '^(Identifier|Page size|CDHash)='
             ADDON_ARGS+=(
