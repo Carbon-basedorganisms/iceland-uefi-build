@@ -17,5 +17,4 @@ iceland-shutdown-watchdog.patch
 iceland-edge-prefer-p-cluster.patch
 iceland-armv8-crypto-ext.patch
 iceland-vm16k.patch
-iceland-shader-cache.patch
 iceland-panel-writecombine.patch
