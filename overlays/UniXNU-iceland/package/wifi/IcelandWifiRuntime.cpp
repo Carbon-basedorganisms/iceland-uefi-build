@@ -462,8 +462,6 @@ void wifiWorker(void *arg, wait_result_t) {
     uint64_t ctlUpMs = 0ULL;
     uint64_t nextStatusMs = pNow() + 5000ULL;
     uint64_t nextLinkLogMs = 0ULL;
-    uint64_t rxWdMovedMs = 0ULL, rxWdPassMs = 0ULL, rxWdKickMs = 0ULL;
-    uint32_t rxWdFrames = 0u, rxWdScans = 0u;
     uint64_t sliceStarted = pNowNs();
 
     for (;;) {
@@ -537,24 +535,8 @@ void wifiWorker(void *arg, wait_result_t) {
                 nw_wifi_link_state(link, sizeof(link));
                 if (link[0]) iceland_power_log("iceland-wifi: link %s\n", link);
             }
-            // RX stall watchdog: if associated with zero RX frames for 15s (excluding sleep gaps / active scans),
-            // cleanly disconnect so airportd/wpa_supplicant re-associates without PCIe/firmware reset.
-            if (st.state != NW_STA_UP || (rxWdPassMs && (now - rxWdPassMs) > 10000ULL) || nw_wifi_stats.scans != rxWdScans) {
-                rxWdFrames = nw_wifi_stats.frames;
-                rxWdScans = nw_wifi_stats.scans;
-                rxWdMovedMs = now;
-            } else if (nw_wifi_stats.frames != rxWdFrames) {
-                rxWdFrames = nw_wifi_stats.frames;
-                rxWdMovedMs = now;
-            } else if (rxWdMovedMs && (now - rxWdMovedMs) >= 15000ULL && (now - rxWdKickMs) >= 30000ULL) {
-                rxWdMovedMs = now;
-                rxWdKickMs = now;
-                iceland_power_log("iceland-wifi: rx stall 15s (rx=%u msi=%u) -> disconnect\n",
-                                  nw_wifi_stats.frames, static_cast<unsigned>(gMsiCount));
-                nw_wifi_disconnect();
-                sheng_wifi_wake();
-            }
-            rxWdPassMs = now;
+            // Do NOT disconnect on zero RX frames while idle: matching UniXNU-sheng WifiProbe.cpp,
+            // normal quiet links can go >15s without RX packets, and forcing disconnect triggers WMI vdev teardown hangs.
         }
 
         if (!busy) {

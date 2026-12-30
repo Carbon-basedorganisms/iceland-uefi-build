@@ -445,6 +445,102 @@ jobs:
           echo "ShengAudio EQ CDHash=$AUDIO_CDHASH"
           cat "$AUDIO_OUT/report.json"
 
+      - name: Build QcaBluetooth macOS 27.3 userland (BlueTool, bluetoothd, QcaBTType0.dylib)
+        if: inputs.mode == 'kernel' || inputs.mode == 'all'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ws/checkouts/UniXNU"
+          ./unixnu ipsw fetch
+          python3 - <<'PY'
+          import os, plistlib, shutil, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from unixnu.cli import parser as cli_parser
+          from unixnu.config import Context
+          from unixnu.ipsw import Ipsw
+
+          ctx = Context(cli_parser().parse_args(['ipsw', 'info']))
+          os_img = Ipsw(ctx).disk_image('OS')
+          print('Resolved IPSW OS image:', os_img)
+          mnt = Path(os.environ['RUNNER_TEMP']) / 'os-bt-mnt'
+          mnt.mkdir(parents=True, exist_ok=True)
+          attached = plistlib.loads(subprocess.check_output([
+              'hdiutil', 'attach', '-readonly', '-nobrowse', '-noverify', '-nomount', '-plist', str(os_img)
+          ]))
+          entities = attached.get('system-entities', [])
+          device = entities[0]['dev-entry']
+          vols = [e['dev-entry'] for e in entities if e.get('potentially-mountable') and e.get('dev-entry')]
+          if not vols:
+              subprocess.run(['hdiutil', 'detach', device, '-force'], check=False)
+              raise SystemExit(f'No mountable APFS volume in {os_img}')
+          found = False
+          try:
+              for vol in vols:
+                  r = subprocess.run(['diskutil', 'mount', 'readOnly', '-mountPoint', str(mnt), vol], check=False)
+                  if r.returncode != 0:
+                      continue
+                  try:
+                      src = mnt / 'usr/sbin/bluetoothd'
+                      if src.is_file():
+                          dst = Path(os.environ['RUNNER_TEMP']) / 'stock-bluetoothd'
+                          shutil.copyfile(src, dst)
+                          print('Extracted stock bluetoothd from', vol, ':', dst.stat().st_size, 'bytes')
+                          found = True
+                          break
+                  finally:
+                      subprocess.run(['diskutil', 'unmount', str(mnt), 'force'], check=False)
+          finally:
+              subprocess.run(['hdiutil', 'detach', device, '-force'], check=False)
+          if not found:
+              raise SystemExit(f'usr/sbin/bluetoothd not found in any volume of {os_img}: {vols}')
+          for p in (Path(os_img), Path(str(os_img) + '.aea')):
+              if p.exists():
+                  p.unlink()
+          PY
+
+          BT_COMP="$RUNNER_TEMP/ws/checkouts/UniXNU-sheng/drivers/QcaBluetooth"
+          MAC_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          if ! xcrun --sdk macosx clang -target arm64e-apple-macos27.0 -isysroot "$MAC_SDK" -x c -fsyntax-only /dev/null 2>/dev/null; then
+            echo "Xcode clang lacks arm64e-apple-macos27.0 target -> adapting QcaBluetooth userland tools to arm64e-apple-macos26.0"
+            python3 - "$BT_COMP/tools" <<'PY'
+          import sys
+          from pathlib import Path
+          tdir = Path(sys.argv[1])
+          for name in ('build-bluetool.py', 'build-type0.py'):
+              p = tdir / name
+              raw = p.read_text(encoding='utf-8')
+              if 'arm64e-apple-macos27.0' in raw:
+                  p.write_text(raw.replace('arm64e-apple-macos27.0', 'arm64e-apple-macos26.0'), encoding='utf-8')
+                  print('  patched target in', p)
+          PY
+          fi
+
+          BT_OUT="$RUNNER_TEMP/artifacts/bluetooth-userland"
+          rm -rf "$BT_OUT"
+          python3 "$BT_COMP/tools/build-userland.py" "$BT_OUT" \
+            --bluetoothd "$RUNNER_TEMP/stock-bluetoothd" \
+            --os macos27 \
+            --pagesize 16384
+          python3 - "$BT_OUT" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          rep = json.loads((out / 'report.json').read_text())
+          marker = dict(native_input_sha256=rep['native_input_sha256'],
+                        files={k: v['sha256'] for k, v in rep['files'].items()})
+          mpath = out / 'bin/QcaBluetooth.runtime'
+          mpath.write_text(json.dumps(marker, sort_keys=True) + '\n')
+          rep['runtime_marker_sha256'] = hashlib.sha256(mpath.read_bytes()).hexdigest()
+          (out / 'report.json').write_text(json.dumps(rep, indent=2) + '\n')
+          for rel in ('bin/BlueTool', 'bin/bluetoothd', 'lib/QcaBTType0.dylib'):
+              f = rep['files'][rel]
+              assert len(f['cdhash']) == 40, f
+              print(rel, f['bytes'], 'cdhash=' + f['cdhash'], 'sha256=' + f['sha256'][:16])
+          PY
+          rm -f "$RUNNER_TEMP/stock-bluetoothd" "$BT_OUT/bluetoothd.arm64e"
+          rm -rf "$BT_OUT/build"
+          ls -lh "$BT_OUT/bin" "$BT_OUT/lib" "$BT_OUT/report.json"
+
       - name: Build complete OPD2513 boot.img (reusing built kernel.macho + data.dbr + UEFI)
         if: inputs.mode == 'bootimg'
         env:
