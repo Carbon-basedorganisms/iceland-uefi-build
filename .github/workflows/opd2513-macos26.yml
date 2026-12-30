@@ -329,6 +329,99 @@ jobs:
           ls -lh "$RUNNER_TEMP/artifacts/kernel"
           shasum -a 256 "$RUNNER_TEMP/artifacts/kernel/"* > "$RUNNER_TEMP/artifacts/kernel/SHA256SUMS.txt" 2>/dev/null || true
 
+      - name: Build companion apps & ShengAudio EQ HAL plugin
+        if: inputs.mode == 'kernel' || inputs.mode == 'all'
+        run: |
+          set -euo pipefail
+          ICELAND_TOOLS="$RUNNER_TEMP/ws/checkouts/UniXNU-iceland/tools"
+          SHENG_ROOT="$RUNNER_TEMP/ws/checkouts/UniXNU-sheng"
+          MAC_SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          APPS_OUT="$RUNNER_TEMP/artifacts/companion-apps"
+          APPS_STAGE="$RUNNER_TEMP/companion-apps-build"
+          mkdir -p "$APPS_OUT" "$APPS_STAGE"
+
+          # Create minimal Info.plist for PadAudio (音效均衡器.app)
+          cat > "$APPS_STAGE/PadAudio-Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+            <key>CFBundleName</key><string>音效均衡器</string>
+            <key>CFBundleDisplayName</key><string>音效均衡器</string>
+            <key>CFBundleIdentifier</key><string>com.unixnu.padaudio</string>
+            <key>CFBundleExecutable</key><string>PadAudio</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>15.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+
+          build_app() {
+            local src="$1" plist="$2" app="$3" bin="$4" bid="$5"; shift 5
+            local dir="$APPS_STAGE/${app}"
+            rm -rf "$dir" && mkdir -p "${dir}/Contents/MacOS" "${dir}/Contents/Resources"
+            cp "$plist" "${dir}/Contents/Info.plist"
+            [[ -f "${src}/AppIcon.icns" ]] && cp "${src}/AppIcon.icns" "${dir}/Contents/Resources/AppIcon.icns"
+            xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$MAC_SDK" -Os -fobjc-arc "${src}/main.m" "$@" -o "${dir}/Contents/MacOS/${bin}"
+            chmod 755 "${dir}/Contents/MacOS/${bin}"
+            codesign --force --sign - --pagesize 16384 --identifier "$bid" "$dir"
+            codesign --verify --deep --strict "$dir"
+            ditto -c -k --sequesterRsrc --keepParent "$dir" "$APPS_OUT/${bin}.app.zip"
+          }
+
+          build_app "$ICELAND_TOOLS/PadMonitor" "$ICELAND_TOOLS/PadMonitor/Info.plist" "一加平板3Pro控制台.app" "PadMonitor" "com.unixnu.padmonitor" -I"$ICELAND_TOOLS/PadAudio" -framework Cocoa -framework IOKit -framework CoreGraphics -framework CoreAudio -framework QuartzCore
+          build_app "$ICELAND_TOOLS/PadFpsHud" "$ICELAND_TOOLS/PadFpsHud/Info.plist" "帧率浮窗.app" "PadFpsHud" "com.unixnu.padfpshud" -framework Cocoa -framework IOKit -framework QuartzCore
+          build_app "$ICELAND_TOOLS/PadSwitchAndroid" "$ICELAND_TOOLS/PadSwitchAndroid/Info.plist" "一键切换安卓.app" "PadSwitchAndroid" "com.unixnu.padswitchandroid" -framework Cocoa
+          build_app "$ICELAND_TOOLS/PadAudio" "$APPS_STAGE/PadAudio-Info.plist" "音效均衡器.app" "PadAudio" "com.unixnu.padaudio" -I"$ICELAND_TOOLS/PadAudio" -framework Cocoa -framework CoreAudio -framework CoreFoundation
+          build_app "$ICELAND_TOOLS/PadUpdater" "$ICELAND_TOOLS/PadUpdater/Info.plist" "UniXNU更新器.app" "PadUpdater" "com.unixnu.padupdater" -framework Cocoa -framework Security
+          (cd "$APPS_OUT" && shasum -a 256 *.app.zip > SHA256SUMS.txt)
+          ls -lh "$APPS_OUT"
+          cat "$APPS_OUT/SHA256SUMS.txt"
+
+          # Build EQ-enabled ShengAudio.driver (arm64e macOS 27.0, 16K pages)
+          AUDIO_OUT="$RUNNER_TEMP/artifacts/audio-hal-eq"
+          BUNDLE="$AUDIO_OUT/ShengAudio.driver"
+          rm -rf "$BUNDLE"
+          mkdir -p "$BUNDLE/Contents/MacOS"
+          xcrun clang -target arm64e-apple-macos27.0 -isysroot "$MAC_SDK" \
+            -I"$SHENG_ROOT/package" -I"$ICELAND_TOOLS/PadAudio" \
+            -O2 -g0 -Wall -Wextra -bundle -fvisibility=hidden \
+            -Wl,-exported_symbol,_ShengAudio_Create \
+            -framework CoreFoundation -framework IOKit \
+            "$ICELAND_TOOLS/PadAudio/ShengAudioPlugIn_eq.c" \
+            -o "$BUNDLE/Contents/MacOS/ShengAudio"
+          python3 - "$SHENG_ROOT/hal/Info.plist" "$BUNDLE/Contents/Info.plist" <<'PY'
+          import plistlib, sys
+          from pathlib import Path
+          info = plistlib.loads(Path(sys.argv[1]).read_bytes())
+          info["CFBundleSupportedPlatforms"] = ["MacOSX"]
+          info.pop("MinimumOSVersion", None)
+          info["LSMinimumSystemVersion"] = "27.0"
+          Path(sys.argv[2]).write_bytes(plistlib.dumps(info))
+          PY
+          codesign --force --sign - --pagesize 16384 --identifier org.unixnu.sheng.audio "$BUNDLE"
+          codesign --verify --strict "$BUNDLE"
+          AUDIO_CDHASH=$(codesign --display --verbose=4 "$BUNDLE" 2>&1 | sed -n 's/^CDHash=\([0-9a-f]\{40\}\)$/\1/p')
+          test -n "$AUDIO_CDHASH"
+          python3 - "$AUDIO_OUT" "$AUDIO_CDHASH" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          out, cdhash = Path(sys.argv[1]), sys.argv[2]
+          b = out / "ShengAudio.driver/Contents/MacOS/ShengAudio"
+          (out / "report.json").write_text(json.dumps({
+              "cdhash": cdhash,
+              "binary_sha256": hashlib.sha256(b.read_bytes()).hexdigest(),
+              "bytes": b.stat().st_size,
+          }, indent=2) + "\n")
+          PY
+          echo "ShengAudio EQ CDHash=$AUDIO_CDHASH"
+          cat "$AUDIO_OUT/report.json"
+
       - name: Build complete OPD2513 boot.img (reusing built kernel.macho + data.dbr + UEFI)
         if: inputs.mode == 'bootimg'
         env:

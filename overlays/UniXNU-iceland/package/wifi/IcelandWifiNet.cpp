@@ -265,7 +265,7 @@ int drain_disconnect() {
   // Do not replace its one-slot DISCONNECT request with CONNECT before teardown.
   for (unsigned waited = 0; waited < 2000; waited += 10) {
     nw_wifi_status current; nw_wifi_status_get(&current);
-    if (current.state < NW_STA_AUTH) return 0;
+    if (current.state < NW_STA_AUTH && !nw_wifi_teardown_pending()) { gLinkSuppressed = false; return 0; }
     IOSleep(10);
   }
   log(4, "wifi-net: disconnect did not drain within 2000 ms");
@@ -273,6 +273,7 @@ int drain_disconnect() {
 }
 void visible_status(nw_wifi_status &st) {
   nw_wifi_status_get(&st);
+  if (gPower && gLinkSuppressed && st.state < NW_STA_AUTH && !nw_wifi_teardown_pending()) gLinkSuppressed = false;
   if (!gPower || gLinkSuppressed) {
     st.state = NW_STA_IDLE; st.ssid_len = 0; memset(st.ssid, 0, sizeof st.ssid);
     memset(st.bssid, 0, sizeof st.bssid); st.freq_mhz = 0; st.signal_dbm = 0;
@@ -769,7 +770,7 @@ int apple80211(bool set, apple80211req &rq) {
       if (!gPower) return ENETDOWN;
       if (gLinkSuppressed) {
         nw_wifi_status current; nw_wifi_status_get(&current);
-        if (current.state >= NW_STA_AUTH) return EBUSY; // preserve pending teardown
+        if (current.state >= NW_STA_AUTH || nw_wifi_teardown_pending()) return EBUSY; // preserve pending teardown
       }
       // The channels asked for go with it (WifiScan.h sheng_wifi_scan_frequencies): every band took longer than the scan is waited for.
       uint32_t ssidLength = 0, scanType = 0, frequencies = 0, mhz[SHENG_WIFI_SCAN_FREQUENCIES]; const uint8_t *ssid = nullptr;
@@ -845,6 +846,10 @@ int apple80211(bool set, apple80211req &rq) {
         // A matching name does not authenticate the supplied credential.
         // Each explicit request must obtain its own authorization result.
         log(6, "wifi-net: switching network: draining state %u", current.state);
+        int error = drain_disconnect(); if (error) return error;
+        if (!gPower) return ENETDOWN;
+      } else if (nw_wifi_teardown_pending()) {
+        log(6, "wifi-net: waiting for pending teardown before join");
         int error = drain_disconnect(); if (error) return error;
         if (!gPower) return ENETDOWN;
       }
@@ -1322,13 +1327,58 @@ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
 #endif
 }
 
-// Upstream UniXNU-sheng PCIe Ath12kWifi keeps the station vdev/peer intact across s2idle
-// (calling nw_wifi_power(false) right before CPU quiesce races vdev/peer teardown and
-// leaves WCN7860 dp_tx completing with peer_id 0). On wake, refresh PCIe0 MSI delivery
-// and clear the scan-policy throttle so Ath12kWifi resumes seamlessly.
+#ifdef NW_M3_BUSY
+static inline bool wifiM3Available() { return true; }
+#else
+#define NW_M3_AWAKE 0
+#define NW_M3_SUSPENDED 1
+#define NW_M3_BUSY 2
+extern "C" int nw_wifi_m3_request(int enter) __attribute__((weak_import));
+extern "C" int nw_wifi_m3_state(void) __attribute__((weak_import));
+static inline bool wifiM3Available() { return &nw_wifi_m3_request != nullptr && &nw_wifi_m3_state != nullptr; }
+#endif
+
+static bool gSleepRadioOff;
+static bool gSleepM3;
+// MHI M3 suspend/resume across platform sleep (Issue #17; boot-arg wifi-sleep, default 2):
+//   0: disabled  1: radio off/on only  2: radio off + wait teardown + MHI M3 (WoW suspend/resume)
 extern "C" void iceland_wifi_net_sleep(bool asleep) {
-  if (asleep) return;
-  if (!gPower) return;
-  gAir = {};
+  if (asleep) {
+    uint32_t level = 2u;
+    (void)PE_parse_boot_argn("wifi-sleep", &level, sizeof level);
+    if (!level || !gIf || !gGrp || gSleepRadioOff || !gPower) return;
+    log(6, "wifi-net: radio off for sleep (level=%u)", level);
+    disconnect_user();
+    nw_wifi_power(0);
+    sheng_wifi_wake();
+    gSleepRadioOff = true;
+    gSleepM3 = false;
+    if (level < 2u || !wifiM3Available()) return;
+    for (unsigned ms = 0; ms < 2000 && nw_wifi_teardown_pending(); ms += 10) { sheng_wifi_wake(); IOSleep(10); }
+    nw_wifi_m3_request(1);
+    int state = NW_M3_BUSY;
+    for (unsigned ms = 0; ms < 8000 && (state = nw_wifi_m3_state()) == NW_M3_BUSY; ms += 10) { sheng_wifi_wake(); IOSleep(10); }
+    gSleepM3 = (state == NW_M3_SUSPENDED || state == NW_M3_BUSY);
+    log(6, "wifi-net: link for sleep: %s (m3 %d)", gSleepM3 ? "M3" : "on", state);
+    return;
+  }
   if (iceland_wifi_runtime_wake) iceland_wifi_runtime_wake();
+  gAir = {};
+  if (!gSleepRadioOff) return;
+  gSleepRadioOff = false;
+  if (gSleepM3 && wifiM3Available()) {
+    nw_wifi_m3_request(0);
+    int state = NW_M3_BUSY;
+    for (unsigned ms = 0; ms < 8000 && ((state = nw_wifi_m3_state()) == NW_M3_BUSY || state == NW_M3_SUSPENDED); ms += 10) {
+      sheng_wifi_wake();
+      IOSleep(10);
+    }
+    log(6, "wifi-net: woke from M3 (m3 %d)", state);
+  }
+  gSleepM3 = false;
+  if (!gPower) return;
+  log(6, "wifi-net: radio on after sleep");
+  gLinkSuppressed = false;
+  nw_wifi_power(1);
+  sheng_wifi_wake();
 }
