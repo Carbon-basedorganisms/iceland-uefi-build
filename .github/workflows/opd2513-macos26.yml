@@ -163,6 +163,24 @@ jobs:
           ./unixnu defconfig iceland_macos_defconfig -D ../UniXNU-iceland
           GITHUB_TOKEN="${{ github.token }}" ./unixnu fetch
           GITHUB_TOKEN="${{ github.token }}" ./unixnu tree
+          if ! xcrun clang -x c -Werror -Wno-unnecessary-virtual-specifier -fsyntax-only /dev/null 2>/dev/null; then
+            echo "Xcode clang lacks -Wno-unnecessary-virtual-specifier -> adapting build scripts for compatibility"
+            python3 - "$RUNNER_TEMP/ws/checkouts" <<'PY'
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          for p in root.rglob("*"):
+              if p.is_file() and p.suffix in (".py", ".sh"):
+                  raw = p.read_bytes()
+                  if b"-Wno-unnecessary-virtual-specifier" in raw:
+                      new = raw.replace(b"'-Wno-unnecessary-virtual-specifier', ", b"")
+                      new = new.replace(b", '-Wno-unnecessary-virtual-specifier'", b"")
+                      new = new.replace(b"'-Wno-unnecessary-virtual-specifier'", b"'-Wno-unknown-warning-option'")
+                      new = new.replace(b" -Wno-unnecessary-virtual-specifier", b"")
+                      p.write_bytes(new)
+                      print("  patched:", p)
+          PY
+          fi
 
       - name: Check out private device firmware (read-only deploy key)
         if: inputs.mode == 'kernel' || inputs.mode == 'all'
@@ -383,12 +401,17 @@ jobs:
           ls -lh "$APPS_OUT"
           cat "$APPS_OUT/SHA256SUMS.txt"
 
-          # Build EQ-enabled ShengAudio.driver (arm64e macOS 27.0, 16K pages)
+          # Build EQ-enabled ShengAudio.driver (arm64e, 16K pages)
           AUDIO_OUT="$RUNNER_TEMP/artifacts/audio-hal-eq"
           BUNDLE="$AUDIO_OUT/ShengAudio.driver"
           rm -rf "$BUNDLE"
           mkdir -p "$BUNDLE/Contents/MacOS"
-          xcrun clang -target arm64e-apple-macos27.0 -isysroot "$MAC_SDK" \
+          AUDIO_TARGET="arm64e-apple-macos27.0"
+          if ! xcrun clang -target "$AUDIO_TARGET" -isysroot "$MAC_SDK" -x c -fsyntax-only /dev/null 2>/dev/null; then
+            AUDIO_TARGET="arm64e-apple-macos26.0"
+          fi
+          echo "ShengAudio EQ target=$AUDIO_TARGET"
+          xcrun clang -target "$AUDIO_TARGET" -isysroot "$MAC_SDK" \
             -I"$SHENG_ROOT/package" -I"$ICELAND_TOOLS/PadAudio" \
             -O2 -g0 -Wall -Wextra -bundle -fvisibility=hidden \
             -Wl,-exported_symbol,_ShengAudio_Create \
@@ -401,7 +424,7 @@ jobs:
           info = plistlib.loads(Path(sys.argv[1]).read_bytes())
           info["CFBundleSupportedPlatforms"] = ["MacOSX"]
           info.pop("MinimumOSVersion", None)
-          info["LSMinimumSystemVersion"] = "27.0"
+          info["LSMinimumSystemVersion"] = "26.0"
           Path(sys.argv[2]).write_bytes(plistlib.dumps(info))
           PY
           codesign --force --sign - --pagesize 16384 --identifier org.unixnu.sheng.audio "$BUNDLE"
