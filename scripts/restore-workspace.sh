@@ -45,6 +45,10 @@ fi
 clone_pinned "UniXNU-sheng" "https://github.com/UniXNU/UniXNU-sheng.git" "82b9ecf61bb4509fd69581cc8e160cc4a2e81272"
 git -C "$CHECKOUTS_DIR/UniXNU-sheng" submodule update --init --depth 1 \
   drivers/Ath12kWifi drivers/ShengHidInput drivers/QcaBluetooth drivers/QcomDwc3 drivers/QcomIris drivers/QcomCamera || true
+# Advance ONLY Ath12kWifi submodule to 247804bd (PR #28 scan-done/cache-updated + PR #31 workqueue recovery)
+# while keeping UniXNU-sheng at 82b9ecf6 so all other drivers (Pogo/Touch/BT/USB/Iris) remain unchanged.
+git -C "$CHECKOUTS_DIR/UniXNU-sheng/drivers/Ath12kWifi" fetch --depth 1 origin 247804bdb864f8ac7c7f3f105ed00954ebaae171
+git -C "$CHECKOUTS_DIR/UniXNU-sheng/drivers/Ath12kWifi" checkout --detach 247804bdb864f8ac7c7f3f105ed00954ebaae171
 
 echo "== Applying verified OPD2513 overlays =="
 cp -a "$REPO_ROOT/overlays/UniXNU/." "$CHECKOUTS_DIR/UniXNU/"

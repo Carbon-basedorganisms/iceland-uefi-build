@@ -1,0 +1,7 @@
+# Verified WCN7860 (Peach v2, 17cb:110e) patch series for Ath12kWifi@247804bd
+# (0005 omitted: Ath12kWifi@247804bd already includes per-radio regulatory ranges)
+0001-ath12k-wcn7860-peach.patch
+0002-ath12k-wcn7860-qdss-config.patch
+0003-ath12k-wcn7860-host-cap.patch
+0004-ath12k-awdl-rx-filter-qcc2072-layout.patch
+0006-ath12k-dp-rx-purge-incomplete-msdu.patch

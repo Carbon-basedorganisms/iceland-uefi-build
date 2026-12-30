@@ -202,12 +202,57 @@ jobs:
             git -C "$ATH_DIR/deps/freebsd" fetch -q --depth 1 --filter=blob:none origin "$FBSD_COMMIT"
             git -C "$ATH_DIR/deps/freebsd" checkout -q --force FETCH_HEAD
           fi
+          ICELAND_ATH12K_PATCH_APPLY="$GITHUB_WORKSPACE/patches/Ath12kWifi/apply.py" \
           PYTHONPATH="$RUNNER_TEMP/ws/checkouts/UniXNU/scripts" \
             python3 "$RUNNER_TEMP/ws/checkouts/UniXNU-sheng/scripts/build-ath12k-wifi.py" \
               "$ATH_DIR" \
               "$RUNNER_TEMP/ws/ath12k-wifi-macos27"
+          grep -q "0001-ath12k-wcn7860-peach.patch" "$ATH_DIR/out/wuji-ath12k-patches.json"
+          strings "$RUNNER_TEMP/ws/ath12k-wifi-macos27/w7_pci.o" | grep -q "WCN7860"
           tar -C "$RUNNER_TEMP/ws" -czf "$RUNNER_TEMP/artifacts/ath12k-wifi-macos27.tar.gz" ath12k-wifi-macos27
           ls -lh "$RUNNER_TEMP/artifacts/ath12k-wifi-macos27.tar.gz"
+
+          # Build & 16K-sign macOS arm64e unixnu-wpa_supplicant + LaunchDaemon
+          python3 "$ATH_DIR/tools/build-supplicant.py" --target macos
+          WIFI_USR="$RUNNER_TEMP/artifacts/wifi-userspace"
+          mkdir -p "$WIFI_USR/bin" "$WIFI_USR/etc/wifi" "$WIFI_USR/Library/LaunchDaemons"
+          cp -a "$ATH_DIR/out/wpa-macos/bin/wpa_supplicant" "$WIFI_USR/bin/unixnu-wpa_supplicant"
+          chmod 0755 "$WIFI_USR/bin/unixnu-wpa_supplicant"
+          printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict/></plist>\n' > "$RUNNER_TEMP/empty-entitlements.plist"
+          codesign --force --sign - --pagesize 16384 --identifier org.unixnu.wifi.supplicant --entitlements "$RUNNER_TEMP/empty-entitlements.plist" "$WIFI_USR/bin/unixnu-wpa_supplicant"
+          codesign --verify --strict "$WIFI_USR/bin/unixnu-wpa_supplicant"
+          CDHASH=$(codesign --display --verbose=4 "$WIFI_USR/bin/unixnu-wpa_supplicant" 2>&1 | sed -n 's/^CDHash=\([0-9a-f]\{40\}\)$/\1/p')
+          test -n "$CDHASH"
+          echo "unixnu-wpa_supplicant CDHash=$CDHASH"
+          printf '# Networks arrive from the native Wi-Fi control channel.\nap_scan=1\n' > "$WIFI_USR/etc/wifi/wpa_supplicant.conf"
+          python3 - "$WIFI_USR" "$CDHASH" <<'PY'
+          import hashlib, json, plistlib, sys
+          from pathlib import Path
+          out, cdhash = Path(sys.argv[1]), sys.argv[2]
+          job = {
+              "Label": "org.unixnu.wifi.supplicant",
+              "ProgramArguments": [
+                  "/private/var/ngpu/bin/unixnu-wpa_supplicant",
+                  "-Dsheng", "-ien0",
+                  "-c/private/var/ngpu/etc/wifi/wpa_supplicant.conf",
+                  "-q", "-s",
+              ],
+              "RunAtLoad": True,
+              "KeepAlive": True,
+              "ThrottleInterval": 3,
+              "UserName": "root",
+              "Umask": 0o77,
+              "ProcessType": "Interactive",
+          }
+          (out / "Library/LaunchDaemons/org.unixnu.wifi.supplicant.plist").write_bytes(plistlib.dumps(job))
+          bin_sha = hashlib.sha256((out / "bin/unixnu-wpa_supplicant").read_bytes()).hexdigest()
+          (out / "report.json").write_text(json.dumps({
+              "cdhash": cdhash,
+              "binary_sha256": bin_sha,
+          }, indent=2) + "\n")
+          PY
+          ls -lh "$WIFI_USR/bin/unixnu-wpa_supplicant" "$WIFI_USR/etc/wifi/wpa_supplicant.conf" "$WIFI_USR/Library/LaunchDaemons/org.unixnu.wifi.supplicant.plist"
+          cat "$WIFI_USR/report.json"
 
       - name: Fetch macOS 27.3 (26C5035r) IPSW & generate data.dbr + boot-shims.bin
         if: inputs.mode == 'prep-macos-artifacts' || inputs.mode == 'all'
