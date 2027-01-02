@@ -26,6 +26,11 @@ on:
         description: Preferred Xcode version on macos-26 runner
         required: true
         default: "26.6"
+      build_bt_userland:
+        description: Rebuild QcaBluetooth macOS 27.3 userland (requires IPSW fetch)
+        type: boolean
+        required: false
+        default: false
       data_gib:
         description: Sparse APFS Data seed size in GiB (must fit inside 200 GiB unixnu partition)
         required: true
@@ -179,6 +184,22 @@ jobs:
                       new = new.replace(b" -Wno-unnecessary-virtual-specifier", b"")
                       p.write_bytes(new)
                       print("  patched:", p)
+          PY
+          fi
+          if ! xcrun clang -x c -Werror -Wno-unused-but-set-global -fsyntax-only /dev/null 2>/dev/null; then
+            echo "Xcode clang lacks -Wno-unused-but-set-global -> adapting build scripts for compatibility"
+            python3 - "$RUNNER_TEMP/ws/checkouts" <<'PY'
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          for p in root.rglob("*"):
+              if p.is_file() and p.suffix in (".py", ".sh"):
+                  raw = p.read_bytes()
+                  if b"-Wno-unused-but-set-global" in raw:
+                      new = raw.replace(b"'-Wno-unused-but-set-global'", b"'-Wno-unknown-warning-option'")
+                      new = new.replace(b" -Wno-unused-but-set-global", b"")
+                      p.write_bytes(new)
+                      print("  patched unused-but-set-global:", p)
           PY
           fi
 
@@ -396,7 +417,6 @@ jobs:
           build_app "$ICELAND_TOOLS/PadFpsHud" "$ICELAND_TOOLS/PadFpsHud/Info.plist" "帧率浮窗.app" "PadFpsHud" "com.unixnu.padfpshud" -framework Cocoa -framework IOKit -framework QuartzCore
           build_app "$ICELAND_TOOLS/PadSwitchAndroid" "$ICELAND_TOOLS/PadSwitchAndroid/Info.plist" "一键切换安卓.app" "PadSwitchAndroid" "com.unixnu.padswitchandroid" -framework Cocoa
           build_app "$ICELAND_TOOLS/PadAudio" "$APPS_STAGE/PadAudio-Info.plist" "音效均衡器.app" "PadAudio" "com.unixnu.padaudio" -I"$ICELAND_TOOLS/PadAudio" -framework Cocoa -framework CoreAudio -framework CoreFoundation
-          build_app "$ICELAND_TOOLS/PadUpdater" "$ICELAND_TOOLS/PadUpdater/Info.plist" "UniXNU更新器.app" "PadUpdater" "com.unixnu.padupdater" -framework Cocoa -framework Security
           (cd "$APPS_OUT" && shasum -a 256 *.app.zip > SHA256SUMS.txt)
           ls -lh "$APPS_OUT"
           cat "$APPS_OUT/SHA256SUMS.txt"
@@ -446,7 +466,7 @@ jobs:
           cat "$AUDIO_OUT/report.json"
 
       - name: Build QcaBluetooth macOS 27.3 userland (BlueTool, bluetoothd, QcaBTType0.dylib)
-        if: inputs.mode == 'kernel' || inputs.mode == 'all'
+        if: (inputs.mode == 'kernel' || inputs.mode == 'all') && inputs.build_bt_userland
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/ws/checkouts/UniXNU"
